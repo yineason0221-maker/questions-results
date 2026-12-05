@@ -6,6 +6,11 @@
   var CATS = survey.categories;
   var app = document.getElementById("app");
   var stats = {};
+  var status = null; // { count, max }
+  var ready = false;
+
+  // 星等顏色：5★ 最亮，1★ 最暗，暗色背景上都看得出來。
+  var STAR_COLORS = { 5: "#f5c563", 4: "#e39a45", 3: "#c96f43", 2: "#9a5a44", 1: "#6b4a3f" };
 
   function esc(value) {
     return String(value).replace(/[&<>"']/g, function (c) {
@@ -23,22 +28,35 @@
     return Math.round((part / total) * 100);
   }
 
+  function pieStyle(s) {
+    if (!s.total) return "background:#2c2520";
+    var acc = 0;
+    var stops = [];
+    for (var star = 5; star >= 1; star--) {
+      var count = s.counts[star - 1] || 0;
+      if (!count) continue;
+      var width = (count / s.total) * 100;
+      stops.push(STAR_COLORS[star] + " " + acc.toFixed(3) + "% " + (acc + width).toFixed(3) + "%");
+      acc += width;
+    }
+    return "background:conic-gradient(" + stops.join(",") + ")";
+  }
+
+  function pieLabel(s) {
+    if (!s.total) return "尚無評分";
+    var parts = [];
+    for (var star = 5; star >= 1; star--) {
+      parts.push(star + " 星 " + pct(s.counts[star - 1] || 0, s.total) + "%");
+    }
+    return "星等分布：" + parts.join("、");
+  }
+
   function render() {
     var totals = Object.keys(stats).map(function (k) { return stats[k].total; });
     var responses = totals.length ? Math.max.apply(null, totals) : 0;
-    var rated = 0;
-    var weighted = 0;
-
-    CATS.forEach(function (cat) {
-      cat.dishes.forEach(function (dish) {
-        var s = stats[dish.id];
-        if (!s || !s.total) return;
-        rated += s.total;
-        weighted += s.avg * s.total;
-      });
-    });
-
-    var overall = rated ? (weighted / rated) : 0;
+    var count = status ? status.count : responses;
+    var max = status ? status.max : 0;
+    var full = max > 0 && count >= max;
 
     var sections = CATS.map(function (cat) {
       return '<section class="section">' +
@@ -52,31 +70,31 @@
       '<header class="hero"><div class="hero-inner">' +
         '<span class="eyebrow">評分結果</span>' +
         '<h1>' + esc(survey.title) + '</h1>' +
-        '<p>每道菜的平均星數與各星等占比，資料即時來自問卷回覆。</p>' +
+        '<p>每道菜的平均星數與 5～1 星的圓餅圖，資料即時來自問卷回覆。</p>' +
         '<div class="hero-stats">' +
-          '<div><b>' + responses + '</b><span>份回覆</span></div>' +
-          '<div><b>' + (rated ? overall.toFixed(2) : "—") + '</b><span>整體平均</span></div>' +
+          '<div><b>' + count + (max ? '<small> / ' + max + '</small>' : '') + '</b><span>份回覆</span></div>' +
           '<div><b>' + CATS.reduce(function (n, c) { return n + c.dishes.length; }, 0) + '</b><span>道菜色</span></div>' +
         '</div>' +
+        (status
+          ? '<p class="quota">' + (full
+              ? "名額已滿（" + max + " 份），感謝填寫。"
+              : "還有 " + (max - count) + " 個名額。") + '</p>'
+          : "") +
         (cfg.SURVEY_URL ? '<a href="' + esc(cfg.SURVEY_URL) + '">← 回到問卷</a>' : "") +
       '</div></header>' +
       '<div class="shell">' +
-        (responses ? sections : '<main class="empty"><h1>尚無評分資料</h1>' +
+        (count ? sections : '<main class="empty"><h1>尚無評分資料</h1>' +
           '<p>把問卷分享出去，收到第一份回覆後這裡就會出現統計。</p></main>') +
       '</div>';
   }
 
   function dishCard(dish) {
     var s = stats[dish.id] || { total: 0, avg: 0, counts: [0, 0, 0, 0, 0] };
-    var bars = "";
+    var legend = "";
     for (var star = 5; star >= 1; star--) {
-      var count = s.counts[star - 1] || 0;
-      var width = pct(count, s.total);
-      bars += '<div class="bar-row">' +
+      legend += '<li><i style="background:' + STAR_COLORS[star] + '"></i>' +
         '<span>' + star + '★</span>' +
-        '<div class="bar"><i style="width:' + width + '%"></i></div>' +
-        '<span>' + width + '%</span>' +
-      '</div>';
+        '<b>' + pct(s.counts[star - 1] || 0, s.total) + '%</b></li>';
     }
 
     return '<article class="dish">' +
@@ -85,8 +103,30 @@
         '<div class="avg"><b>' + (s.total ? s.avg.toFixed(1) : "—") + '</b><span> / 5</span></div>' +
       '</div>' +
       '<p class="meta">' + (s.total ? s.total + ' 人評分' : "尚無評分") + '</p>' +
-      '<div class="bars">' + bars + '</div>' +
+      '<div class="pie-row">' +
+        '<div class="pie" style="' + pieStyle(s) + '" role="img" aria-label="' + esc(dish.name) + ' ' + esc(pieLabel(s)) + '"></div>' +
+        '<ul class="legend">' + legend + '</ul>' +
+      '</div>' +
     '</article>';
+  }
+
+  function rpc(name, body) {
+    return fetch(cfg.SUPABASE_URL.replace(/\/+$/, "") + "/rest/v1/rpc/" + name, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: cfg.SUPABASE_ANON_KEY,
+        Authorization: "Bearer " + cfg.SUPABASE_ANON_KEY
+      },
+      body: body
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (text) {
+          throw new Error(text || ("HTTP " + res.status));
+        });
+      }
+      return res.json();
+    });
   }
 
   function load() {
@@ -99,22 +139,7 @@
       return;
     }
 
-    fetch(cfg.SUPABASE_URL.replace(/\/+$/, "") + "/rest/v1/rpc/dish_stats", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: cfg.SUPABASE_ANON_KEY,
-        Authorization: "Bearer " + cfg.SUPABASE_ANON_KEY
-      },
-      body: "{}"
-    }).then(function (res) {
-      if (!res.ok) {
-        return res.text().then(function (text) {
-          throw new Error(text || ("HTTP " + res.status));
-        });
-      }
-      return res.json();
-    }).then(function (rows) {
+    rpc("dish_stats", "{}").then(function (rows) {
       stats = {};
       (rows || []).forEach(function (row) {
         stats[row.dish_id] = {
@@ -129,6 +154,7 @@
           ]
         };
       });
+      ready = true;
       render();
     }).catch(function (err) {
       message(
@@ -137,6 +163,14 @@
         "請確認 <code>supabase.sql</code> 已執行，且 <code>dish_stats()</code> 已授權給 anon。"
       );
     });
+
+    // 名額資訊拿不到不影響統計顯示。
+    rpc("survey_status", "{}").then(function (data) {
+      if (data && typeof data.count === "number" && typeof data.max === "number") {
+        status = { count: data.count, max: data.max };
+        if (ready) render();
+      }
+    }).catch(function () { /* 舊版資料庫還沒建這個函式時就只顯示已收份數 */ });
   }
 
   load();
