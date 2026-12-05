@@ -94,7 +94,7 @@
       message(
         "尚未設定資料庫",
         "請先在 config.js 填入 Supabase 的 SUPABASE_URL 與 SUPABASE_ANON_KEY。",
-        '這兩個值在 Supabase 的 <code>Project Settings → API</code> 裡。'
+        '這兩個值在 Supabase 的 <code>Connect</code> 或 <code>Settings → API Keys</code> 裡，兩個網站要填同一個專案。'
       );
       return;
     }
