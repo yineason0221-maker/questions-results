@@ -51,6 +51,21 @@
     return "星等分布：" + parts.join("、");
   }
 
+  // 每個階段內依平均星數由高到低排；還沒有人評分的排在最後。
+  function sortedDishes(dishes) {
+    return dishes.slice().sort(function (a, b) {
+      var sa = stats[a.id];
+      var sb = stats[b.id];
+      var ta = sa ? sa.total : 0;
+      var tb = sb ? sb.total : 0;
+      if (!ta && !tb) return 0;
+      if (!ta) return 1;
+      if (!tb) return -1;
+      if (sb.avg !== sa.avg) return sb.avg - sa.avg;
+      return tb - ta;
+    });
+  }
+
   function render() {
     var totals = Object.keys(stats).map(function (k) { return stats[k].total; });
     var responses = totals.length ? Math.max.apply(null, totals) : 0;
@@ -62,7 +77,7 @@
       return '<section class="section">' +
         '<div class="section-head"><h2>' + esc(cat.name) + '</h2>' +
           '<span>' + cat.dishes.length + ' 道菜</span></div>' +
-        '<div class="grid">' + cat.dishes.map(dishCard).join("") + '</div>' +
+        '<div class="grid">' + sortedDishes(cat.dishes).map(dishCard).join("") + '</div>' +
       '</section>';
     }).join("");
 
