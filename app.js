@@ -6,6 +6,8 @@
   var CATS = survey.categories;
   var app = document.getElementById("app");
   var stats = {};
+  var details = []; // 每份回覆：{ name, created_at, ratings }
+  var detailsOk = false;
   var status = null; // { count, max }
   var ready = false;
 
@@ -66,6 +68,56 @@
     });
   }
 
+  function pickCount(cat) {
+    return cat.pick || 1;
+  }
+
+  // 這位填寫者在這個階段「最後選的」幾道：自己給星最高的前 N 道。
+  function picksOf(ratings, cat) {
+    var rated = cat.dishes.map(function (dish, i) {
+      return { dish: dish, stars: Number(ratings[dish.id]) || 0, i: i };
+    }).filter(function (x) { return x.stars > 0; });
+    rated.sort(function (a, b) { return b.stars - a.stars || a.i - b.i; });
+    return rated.slice(0, pickCount(cat));
+  }
+
+  function fmtTime(value) {
+    var d = new Date(value);
+    if (isNaN(d.getTime())) return "";
+    return (d.getMonth() + 1) + "/" + d.getDate() + " " +
+      String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  function whoSection() {
+    if (!detailsOk || !details.length) return "";
+
+    var cards = details.map(function (person) {
+      var ratings = person.ratings || {};
+      var groups = CATS.map(function (cat) {
+        var picks = picksOf(ratings, cat);
+        if (!picks.length) return "";
+        return '<div class="pick-group">' +
+          '<p class="pick-cat">' + esc(cat.name) + ' · 選 ' + pickCount(cat) + ' 道</p>' +
+          '<ul class="chips">' + picks.map(function (p) {
+            return '<li>' + esc(p.dish.name) + '<b>' + p.stars + '★</b></li>';
+          }).join("") + '</ul>' +
+        '</div>';
+      }).join("");
+
+      return '<article class="person">' +
+        '<header><h3>' + esc(person.name || "匿名") + '</h3>' +
+          '<span>' + esc(fmtTime(person.created_at)) + '</span></header>' +
+        groups +
+      '</article>';
+    }).join("");
+
+    return '<section class="section who">' +
+      '<div class="section-head"><h2>誰選了什麼</h2><span>' + details.length + ' 位填寫者</span></div>' +
+      '<p class="who-note">名稱由填寫者自己填。每階段依指定道數，取他自己評分最高的菜色。</p>' +
+      '<div class="people">' + cards + '</div>' +
+    '</section>';
+  }
+
   function render() {
     var totals = Object.keys(stats).map(function (k) { return stats[k].total; });
     var responses = totals.length ? Math.max.apply(null, totals) : 0;
@@ -98,7 +150,7 @@
         (cfg.SURVEY_URL ? '<a href="' + esc(cfg.SURVEY_URL) + '">← 回到問卷</a>' : "") +
       '</div></header>' +
       '<div class="shell">' +
-        (count ? sections : '<main class="empty"><h1>尚無評分資料</h1>' +
+        (count ? sections + whoSection() : '<main class="empty"><h1>尚無評分資料</h1>' +
           '<p>把問卷分享出去，收到第一份回覆後這裡就會出現統計。</p></main>') +
       '</div>';
   }
@@ -178,6 +230,13 @@
         "請確認 <code>supabase.sql</code> 已執行，且 <code>dish_stats()</code> 已授權給 anon。"
       );
     });
+
+    // 誰選了什麼；舊版資料庫還沒建這個函式時就整區不顯示。
+    rpc("response_details", "{}").then(function (rows) {
+      details = Array.isArray(rows) ? rows : [];
+      detailsOk = true;
+      if (ready) render();
+    }).catch(function () { /* 忽略 */ });
 
     // 名額資訊拿不到不影響統計顯示。
     rpc("survey_status", "{}").then(function (data) {
